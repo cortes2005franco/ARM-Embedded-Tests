@@ -1,0 +1,55 @@
+name: Embedded C checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/embedded-tests.yml'
+permissions:
+  contents: read
+jobs:
+  portable-c:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify compilers
+        run: |
+          gcc --version
+          clang --version
+      - name: Generate generic arithmetic test
+        shell: bash
+        run: |
+          cat > /tmp/portable.c <<'EOF'
+          #include <stdint.h>
+          uint32_t bounded_add(uint32_t a, uint32_t b) {
+              return b > UINT32_MAX - a ? UINT32_MAX : a + b;
+          }
+          EOF
+          cat > /tmp/test.c <<'EOF'
+          #include <stdint.h>
+          #include <assert.h>
+          #include <stdio.h>
+          uint32_t bounded_add(uint32_t, uint32_t);
+          int main(void) {
+              assert(bounded_add(0,0)==0);
+              assert(bounded_add(UINT32_MAX,1)==UINT32_MAX);
+              assert(bounded_add(UINT32_MAX-1,1)==UINT32_MAX);
+              for(uint32_t a=0;a<256;a++)
+                  for(uint32_t b=0;b<256;b++)
+                      assert(bounded_add(a,b)==a+b);
+              puts("65539 generic arithmetic cases passed");
+              return 0;
+          }
+          EOF
+      - name: Test host builds
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined /tmp/portable.c /tmp/test.c -o /tmp/check-gcc
+          /tmp/check-gcc
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=undefined /tmp/portable.c /tmp/test.c -o /tmp/check-clang
+          /tmp/check-clang
+      - name: Check ARM target object
+        run: |
+          clang --target=arm-none-eabi -mcpu=cortex-m4 -mthumb -ffreestanding -std=c11 -Wall -Wextra -Werror -Os -c /tmp/portable.c -o /tmp/portable.o
+          readelf -h /tmp/portable.o
+          readelf -A /tmp/portable.o
+          rm /tmp/portable.o
